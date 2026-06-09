@@ -226,6 +226,13 @@ void PipeDevice::SetAxis(const std::string& entry, double value)
 {
   value = MathUtil::Clamp(value, 0.0, 1.0);
 
+  // Triggers arrive 0.5-centered (ParseCommand maps "SET {L,R} t" to t/2 + 0.5,
+  // matching stock Dolphin). The positive half-axis recovers the client's t, so
+  // both consumers — the EXI overwrite pad below and the GCPad path reading
+  // "Axis {L,R} +" — see the same byte: u8(t * 255).
+  double hi = std::max(0.0, value - 0.5) * 2.0;
+  double lo = (0.5 - std::min(0.5, value)) * 2.0;
+
   if (entry.compare("MAIN X") == 0)
   {
     m_current_pad.padBuf[2] = FloatToU8(value);
@@ -244,15 +251,13 @@ void PipeDevice::SetAxis(const std::string& entry, double value)
   }
   if (entry.compare("L") == 0)
   {
-    m_current_pad.padBuf[6] = u8 (value * 255);
+    m_current_pad.padBuf[6] = u8 (hi * 255);
   }
   if (entry.compare("R") == 0)
   {
-    m_current_pad.padBuf[7] = u8 (value * 255);
+    m_current_pad.padBuf[7] = u8 (hi * 255);
   }
 
-  double hi = std::max(0.0, value - 0.5) * 2.0;
-  double lo = (0.5 - std::min(0.5, value)) * 2.0;
   auto search_hi = m_axes.find(entry + " +");
   if (search_hi != m_axes.end())
     search_hi->second->SetState(hi);
@@ -285,8 +290,11 @@ bool PipeDevice::ParseCommand(const std::string& command)
   {
     if (tokens.size() == 3)
     {
+      // Stock pipe protocol: "SET {L,R} t" with t in [0, 1] mapping to trigger
+      // byte u8(t * 255). Recentered here so SetAxis's half-axis split (and the
+      // EXI pad derived from it) recovers t exactly.
       double value = StringToDouble(tokens[2]);
-      SetAxis(tokens[1], value);
+      SetAxis(tokens[1], (value / 2.0) + 0.5);
     }
     else if (tokens.size() == 4)
     {
